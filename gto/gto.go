@@ -228,8 +228,8 @@ func parseDateRange(dateText, layout string) (*time.Time, *time.Time, error) {
 }
 
 type tournamentUpdate struct {
-	updated time.Time
-	status  string
+	status string
+	series []string
 }
 
 func (s *GtoService) fetchTournamentUpdates() (map[int]*tournamentUpdate, error) {
@@ -258,6 +258,8 @@ func (s *GtoService) fetchTournamentUpdates() (map[int]*tournamentUpdate, error)
 	return parseTournamentUpdates(resp.Body)
 }
 
+// parseTournamentUpdates reads the tournament list. The list no longer exposes a
+// "last change" timestamp, so only the status and series are taken from it.
 func parseTournamentUpdates(r io.Reader) (map[int]*tournamentUpdate, error) {
 	doc, err := goquery.NewDocumentFromReader(r)
 	if err != nil {
@@ -265,75 +267,46 @@ func parseTournamentUpdates(r io.Reader) (map[int]*tournamentUpdate, error) {
 	}
 
 	updates := make(map[int]*tournamentUpdate)
-	loc, _ := time.LoadLocation("Europe/Berlin")
 
 	table := doc.Find("table#list_tournaments")
 	if table.Length() == 0 {
 		return nil, fmt.Errorf("could not find tournaments table")
 	}
 
-	lastUpdateColIndex := -1
-	table.Find("thead tr th").Each(func(i int, th *goquery.Selection) {
-		headerText := strings.TrimSpace(th.Text())
-		if headerText == "Letzte Änderung" {
-			lastUpdateColIndex = i
-		}
-	})
-
-	if lastUpdateColIndex == -1 {
-		return nil, fmt.Errorf("could not find 'Letzte Änderung' column in table header")
+	colIndex := func(name string) int {
+		idx := -1
+		table.Find("thead tr th").Each(func(i int, th *goquery.Selection) {
+			if strings.TrimSpace(th.Text()) == name {
+				idx = i
+			}
+		})
+		return idx
 	}
 
-	titleColIndex := -1
-	table.Find("thead tr th").Each(func(i int, th *goquery.Selection) {
-		headerText := strings.TrimSpace(th.Text())
-		if headerText == "Turnier" {
-			titleColIndex = i
-		}
-	})
-
+	titleColIndex := colIndex("Turnier")
 	if titleColIndex == -1 {
 		return nil, fmt.Errorf("could not find 'Turnier' column in table header")
 	}
+	seriesColIndex := colIndex("Serie/n")
 
 	table.Find("tbody tr").Each(func(i int, row *goquery.Selection) {
-		// Find the tournament link in the first column
-		link := row.Find("td").Eq(titleColIndex).Find("a").First()
-		href, exists := link.Attr("href")
+		cells := row.Find("td")
+		titleCell := cells.Eq(titleColIndex)
+
+		href, exists := titleCell.Find("a").First().Attr("href")
 		if !exists {
-			fmt.Println("A")
 			return
 		}
-
-		// Extract tournament ID from the href
 		tournamentID, err := extractTournamentID(href)
 		if err != nil {
-			fmt.Println("B")
 			return
 		}
-
-		// Get the last update time from the dynamically found column
-		el := row.Find("td").Eq(lastUpdateColIndex)
-		lastUpdateText := strings.TrimSpace(el.Text())
-		if lastUpdateText == "" {
-			fmt.Println("C")
-			return
-		}
-
 		if updates[tournamentID] != nil {
-			fmt.Println("D")
-			return
-		}
-
-		// Parse the timestamp
-		lastUpdate, err := time.ParseInLocation("02.01.2006 15:04", lastUpdateText, loc)
-		if err != nil {
-			fmt.Println("E")
 			return
 		}
 
 		status := model.TOURNAMENT_STATUS_ANNOUNCED
-		badge := strings.TrimSpace(row.Find("td").Eq(0).Find("span").Text())
+		badge := strings.TrimSpace(titleCell.Find("span.badge").First().Text())
 		switch strings.ToLower(badge) {
 		case "abgesagt":
 			status = model.TOURNAMENT_STATUS_CANCELLED
@@ -341,7 +314,14 @@ func parseTournamentUpdates(r io.Reader) (map[int]*tournamentUpdate, error) {
 			status = model.TOURNAMENT_STATUS_PROVISIONAL
 		}
 
-		updates[tournamentID] = &tournamentUpdate{updated: lastUpdate, status: status}
+		series := []string{}
+		if seriesColIndex != -1 {
+			cells.Eq(seriesColIndex).Find("span.badge").Each(func(_ int, b *goquery.Selection) {
+				series = append(series, strings.TrimSpace(b.Text()))
+			})
+		}
+
+		updates[tournamentID] = &tournamentUpdate{status: status, series: series}
 	})
 
 	return updates, nil

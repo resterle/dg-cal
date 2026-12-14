@@ -416,7 +416,7 @@ func (r *Repo) DeleteCalendar(id string) error {
 
 func (r *Repo) GetSubscriptions(calendar *model.Calendar) ([]*model.Subscription, error) {
 	rows, err := r.db.Query(`
-        SELECT s.status, s.created_at, s.updated_at, t.id, t.title, t.updated_at, t.start_date, t.end_date, t.series, t.pdga_status, t.drating
+        SELECT s.status, s.created_at, s.updated_at, t.id, t.title, t.updated_at, t.start_date, t.end_date, t.series, t.pdga_tier, t.drating
         FROM subscriptions AS s
         LEFT JOIN tournaments AS t ON s.tournament_id = t.id
         WHERE s.calendar_id = ?
