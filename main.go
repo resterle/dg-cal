@@ -14,6 +14,9 @@ import (
 	"github.com/resterle/dg-cal/v2/service"
 	"github.com/resterle/dg-cal/v2/web"
 
+	// Embed the timezone database; the container image has none (Europe/Berlin is required).
+	_ "time/tzdata"
+
 	// Import sqlite3 driver for database/sql - registers itself via init()
 	_ "modernc.org/sqlite"
 )

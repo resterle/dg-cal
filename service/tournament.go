@@ -102,8 +102,8 @@ func (s *TournamentService) Sync() error {
 
 	for _, fetchedTournament := range gtoTournaments {
 		storedTournament := s.tournaments[fetchedTournament.Id]
-		if storedTournament == nil || storedTournament.UpdatedAt.Before(fetchedTournament.UpdatedAt) {
-			log.Printf("Storing tournament %d last update %v", fetchedTournament.Id, fetchedTournament.UpdatedAt)
+		if hasChanged(storedTournament, fetchedTournament) {
+			log.Printf("Storing tournament %d", fetchedTournament.Id)
 			details, err := s.gtoService.FetchEventDetails(fetchedTournament.Id)
 			if err != nil {
 				log.Printf("Error: loading %d failed", fetchedTournament.Id)
@@ -116,8 +116,11 @@ func (s *TournamentService) Sync() error {
 			fetchedTournament.DRating = details.DRatingConsideration
 			fetchedTournament.Localtion = details.Location
 			fetchedTournament.GeoLocation = details.GeoLocation
-			fetchedTournament.StartDate = details.StartDate
-			fetchedTournament.EndDate = details.EndDate
+			if !details.StartDate.IsZero() {
+				fetchedTournament.StartDate = details.StartDate
+				fetchedTournament.EndDate = details.EndDate
+			}
+			fetchedTournament.Registrations = nil
 
 			s.tournaments[fetchedTournament.Id] = fetchedTournament
 			s.repo.UpsertTournament(fetchedTournament)
@@ -140,6 +143,37 @@ func (s *TournamentService) Sync() error {
 
 	log.Printf("Tournament sync done")
 	return nil
+}
+
+// hasChanged compares the data the tournament list and ICS feed provide, since
+// turniere.discgolf.de no longer exposes a "last change" timestamp.
+func hasChanged(stored, fetched *model.Tournament) bool {
+	if stored == nil {
+		return true
+	}
+	return stored.Status != fetched.Status ||
+		!sameDay(stored.StartDate, fetched.StartDate) ||
+		!sameDay(stored.EndDate, fetched.EndDate) ||
+		!slices.Equal(stored.Series, fetched.Series) ||
+		!firstRegistrationStart(stored).Equal(firstRegistrationStart(fetched))
+}
+
+func sameDay(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
+}
+
+// firstRegistrationStart is the only registration data available without
+// loading the event page (the ICS feed has one registration event per tournament).
+func firstRegistrationStart(t *model.Tournament) time.Time {
+	var first time.Time
+	for _, r := range t.Registrations {
+		if first.IsZero() || r.StartDate.Before(first) {
+			first = r.StartDate
+		}
+	}
+	return first
 }
 
 func (s *TournamentService) GetLastSync() *time.Time {

@@ -39,8 +39,11 @@ func (s *GtoService) FetchTournaments() (map[int]*model.Tournament, error) {
 				continue
 			}
 		}
-		tournament.UpdatedAt = update.updated
+		tournament.UpdatedAt = time.Now()
 		tournament.Status = update.status
+		if len(update.series) > 0 || tournament.Series == nil {
+			tournament.Series = update.series
+		}
 		result[id] = tournament
 	}
 
@@ -90,6 +93,18 @@ func parseIcsEvents(events []*ics.VEvent) (map[int]*model.Tournament, error) {
 		}
 
 		if t == model.EVENT_TYPE_REGISTRATION {
+			// The ICS only contains the registration start (end is a placeholder).
+			// It is used to detect registration changes, details come from the event page.
+			start, err := event.GetStartAt()
+			if err != nil {
+				return map[int]*model.Tournament{}, err
+			}
+			end, _ := event.GetEndAt()
+			title := ""
+			if p := event.GetProperty(ics.ComponentPropertySummary); p != nil {
+				title = p.Value
+			}
+			tournament.Registrations = append(tournament.Registrations, &model.Registration{Title: title, StartDate: start, EndDate: end})
 			continue
 		}
 
